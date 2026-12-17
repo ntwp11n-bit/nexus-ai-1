@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10121a">
+<title>NEXUS AI</title>
+<style>
+:root{color-scheme:dark;--bg:#10121a;--panel:#191c27;--panel2:#222636;--line:#30364a;--text:#eef0f8;--muted:#a0a8bd;--accent:#9b86ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Segoe UI,Arial;min-height:100vh}
+.app{display:grid;grid-template-columns:255px 1fr;height:100vh}.side{background:#151822;border-right:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:14px}
+.brand{font-weight:800;font-size:24px;letter-spacing:2px;color:var(--accent)}.sub{font-size:11px;color:var(--muted);letter-spacing:1.5px}
+button,select,textarea{font:inherit}button,select{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:10px;padding:10px 12px;cursor:pointer}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:not-allowed}
+.primary{background:#6955c8;border-color:#7967d8}.history{overflow:auto;display:flex;flex-direction:column;gap:7px}.history button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sidefoot{margin-top:auto;color:var(--muted);font-size:12px}
+.main{min-width:0;display:flex;flex-direction:column}.top{height:65px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 22px;gap:12px}.top strong{font-size:16px}.pill{font-size:12px;color:#b9b0ff;background:#282342;border:1px solid #51448a;padding:5px 9px;border-radius:20px}
+.chat{flex:1;overflow:auto;padding:26px max(18px,calc((100% - 850px)/2));display:flex;flex-direction:column;gap:18px}
+.welcome{margin:auto;text-align:center;max-width:620px}.welcome h1{font-size:clamp(32px,6vw,52px);margin:0 0 8px;letter-spacing:2px}.welcome p{color:var(--muted)}
+.msg{max-width:820px;padding:14px 17px;border-radius:15px;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#40366d}.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--line)}
+.composer{width:min(900px,100%);margin:0 auto;padding:14px 18px 20px}.inputrow{display:flex;gap:9px;background:var(--panel);border:1px solid var(--line);padding:9px;border-radius:15px}
+textarea{flex:1;min-height:48px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);padding:10px}
+.status{font-size:12px;color:var(--muted);text-align:center;margin-top:9px;min-height:18px}.toolbar{display:flex;gap:8px;align-items:center}.toolbar select{max-width:160px}
+.notice{border:1px solid #66552c;background:#2a2418;color:#f2dba6;border-radius:10px;padding:11px 13px;font-size:13px}
+.small{font-size:12px;color:var(--muted)}.hidden{display:none}
+@media(max-width:700px){.app{grid-template-columns:65px 1fr}.side{padding:10px;align-items:center}.brand{font-size:13px;letter-spacing:0}.side .hide-mobile{display:none}.top{padding:0 12px}.chat{padding:18px 12px}.toolbar select{max-width:125px}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="side">
+  <div><div class="brand">NEXUS</div><div class="sub hide-mobile">LOCAL AI ENGINE</div></div>
+  <button class="primary" id="newChat">＋ New chat</button>
+  <div class="small hide-mobile">CONVERSATIONS</div>
+  <div class="history" id="history"></div>
+  <div class="sidefoot hide-mobile">Runs in Chrome · No AI API key</div>
+</aside>
+<main class="main">
+  <header class="top">
+    <strong>NEXUS AI</strong>
+    <div class="toolbar">
+      <span class="pill" id="engineBadge">Model not loaded</span>
+      <button id="loadModel" class="primary">Load AI model</button>
+    </div>
+  </header>
+  <section class="chat" id="chat">
+    <div class="welcome" id="welcome">
+      <h1>NEXUS</h1>
+      <p>Your private, browser-based AI assistant.</p>
+      <div class="notice">First launch needs an internet connection to download the AI model and browser runtime. After successful caching, repeat visits may reuse downloaded files. Full offline use depends on browser caching and school network settings.</div>
+    </div>
+  </section>
+  <footer class="composer">
+    <div class="inputrow">
+      <textarea id="prompt" placeholder="Message NEXUS..." rows="2"></textarea>
+      <button id="send" class="primary" disabled>Send</button>
+    </div>
+    <div class="status" id="status">Load the model to begin. Recommended for this laptop: small Q4 model.</div>
+    <div class="small" style="text-align:center">Model: Qwen2.5 0.5B Instruct · 4-bit · Local inference in your browser</div>
+  </footer>
+</main>
+</div>
+<script type="module">
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+
+const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
+env.allowLocalModels = false;
+env.useBrowserCache = true;
+
+const $ = id => document.getElementById(id);
+const chatEl = $("chat"), promptEl = $("prompt"), statusEl = $("status");
+let generator = null, busy = false, chats = [];
+let currentId = null;
+
+try { chats = JSON.parse(localStorage.getItem("nexus_chats") || "[]"); } catch {}
+function save(){ localStorage.setItem("nexus_chats", JSON.stringify(chats)); renderHistory(); }
+function renderHistory(){
+  const root=$("history"); root.replaceChildren();
+  chats.forEach(item=>{
+    const b=document.createElement("button"); b.textContent=item.title;
+    b.onclick=()=>openChat(item.id); root.appendChild(b);
+  });
+}
+function addBubble(text, role){
+  $("welcome")?.remove();
+  const div=document.createElement("div"); div.className="msg "+role; div.textContent=text;
+  chatEl.appendChild(div); chatEl.scrollTop=chatEl.scrollHeight; return div;
+}
+function openChat(id){
+  const c=chats.find(x=>x.id===id); if(!c)return;
+  currentId=id; chatEl.replaceChildren();
+  c.messages.forEach(m=>addBubble(m.content,m.role));
+}
+function newChat(){
+  currentId=null; chatEl.replaceChildren();
+  const w=document.createElement("div"); w.className="welcome"; w.id="welcome";
+  w.innerHTML="<h1>NEXUS</h1><p>What would you like to work on?</p>";
+  chatEl.appendChild(w);
+}
+function currentMessages(){ return chats.find(x=>x.id===currentId)?.messages || []; }
+
+async function loadModel(){
+  if(generator || busy)return;
+  busy=true; $("loadModel").disabled=true; $("engineBadge").textContent="Loading...";
+  statusEl.textContent="Downloading/loading model. The first download may take several minutes.";
+  try{
+    generator=await pipeline("text-generation", MODEL_ID, {
+      dtype:"q4",
+      device:"wasm",
+      progress_callback: p=>{
+        if(p.status==="progress"){
+          const pct=p.total ? Math.round(p.loaded/p.total*100) : "";
+          statusEl.textContent=`Downloading ${p.file || "model"} ${pct ? pct+"%" : ""}`;
+        } else if(p.status==="done"){
+          statusEl.textContent="Model files downloaded. Preparing AI...";
+        }
+      }
+    });
+    $("engineBadge").textContent="AI ready · local";
+    statusEl.textContent="Model loaded. Your prompts are processed in this browser.";
+    $("send").disabled=false;
+  }catch(err){
+    console.error(err);
+    statusEl.textContent="Model could not load: "+(err?.message || String(err))+". Check access to jsDelivr and Hugging Face, then retry.";
+    $("engineBadge").textContent="Load failed";
+  }finally{
+    busy=false; $("loadModel").disabled=false;
+  }
+}
+async function send(){
+  const text=promptEl.value.trim(); if(!text || !generator || busy)return;
+  promptEl.value=""; busy=true; $("send").disabled=true;
+  addBubble(text,"user");
+  if(!currentId){
+    currentId=crypto.randomUUID();
+    chats.unshift({id:currentId,title:text.slice(0,42),messages:[]});
+  }
+  const c=chats.find(x=>x.id===currentId);
+  c.messages.push({role:"user",content:text}); save();
+  const wait=addBubble("NEXUS is thinking...","assistant");
+  try{
+    const promptMessages=[
+      {role:"system",content:"You are NEXUS, a helpful general-purpose assistant. Be accurate, explain clearly, and be honest when uncertain. For coding tasks, provide working code and explain how to run it."},
+      ...c.messages.slice(-12)
+    ];
+    const out=await generator(promptMessages,{
+      max_new_tokens:256,
+      temperature:0.7,
+      do_sample:true,
+      return_full_text:false
+    });
+    let answer=out?.[0]?.generated_text;
+    if(Array.isArray(answer)) answer=answer.at(-1)?.content || "";
+    if(typeof answer!=="string") answer=JSON.stringify(answer ?? "No response generated.");
+    wait.textContent=answer.trim() || "The model returned an empty answer.";
+    c.messages.push({role:"assistant",content:wait.textContent}); save();
+    statusEl.textContent="Ready · inference ran locally in Chrome";
+  }catch(err){
+    wait.textContent="Generation error: "+(err?.message || String(err));
+    statusEl.textContent="Try a shorter prompt or reload the model.";
+  }finally{
+    busy=false; $("send").disabled=!generator;
+  }
+}
+$("loadModel").addEventListener("click",loadModel);
+$("send").addEventListener("click",send);
+$("newChat").addEventListener("click",newChat);
+promptEl.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}});
+renderHistory();
+</script>
+</body>
+</html>
